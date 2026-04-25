@@ -26,6 +26,10 @@ ARG OPENCLAW_NODE_BOOKWORM_SLIM_DIGEST="sha256:e8e2e91b1378f83c5b2dd15f0247f3411
 # To update, run: docker buildx imagetools inspect node:24-bookworm (or podman)
 # and replace the digest below with the current multi-arch manifest list entry.
 
+# ── wacli builder ───────────────────────────────────────────────
+FROM golang:latest AS wacli-builder
+RUN GOBIN=/usr/local/bin go install github.com/steipete/wacli/cmd/wacli@latest
+
 FROM ${OPENCLAW_NODE_BOOKWORM_IMAGE} AS ext-deps
 ARG OPENCLAW_EXTENSIONS
 ARG OPENCLAW_BUNDLED_PLUGIN_DIR
@@ -205,6 +209,14 @@ RUN --mount=type=cache,id=openclaw-bookworm-apt-cache,target=/var/cache/apt,shar
       apt-get update && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $OPENCLAW_DOCKER_APT_PACKAGES; \
     fi
+
+# Install Gmail CLI binary (gog) for Gmail plugin support.
+# ARM64 build from https://github.com/steipete/gogcli
+RUN curl -fsSL https://github.com/steipete/gogcli/releases/download/v0.13.0/gogcli_0.13.0_linux_arm64.tar.gz \
+    | tar -xz -C /usr/local/bin gog && chmod +x /usr/local/bin/gog
+
+# Install wacli for WhatsApp history reading (built from source via Go builder stage).
+COPY --from=wacli-builder /usr/local/bin/wacli /usr/local/bin/wacli
 
 # Optionally install Chromium and Xvfb for browser automation.
 # Build with: docker build --build-arg OPENCLAW_INSTALL_BROWSER=1 ...
