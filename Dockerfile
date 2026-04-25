@@ -26,6 +26,10 @@ ARG OPENCLAW_NODE_BOOKWORM_SLIM_DIGEST="sha256:e8e2e91b1378f83c5b2dd15f0247f3411
 # To update, run: docker buildx imagetools inspect node:24-bookworm (or podman)
 # and replace the digest below with the current multi-arch manifest list entry.
 
+# ── wacli builder ───────────────────────────────────────────────
+FROM golang:latest AS wacli-builder
+RUN GOBIN=/usr/local/bin go install github.com/steipete/wacli/cmd/wacli@latest
+
 FROM ${OPENCLAW_NODE_BOOKWORM_IMAGE} AS ext-deps
 ARG OPENCLAW_EXTENSIONS
 ARG OPENCLAW_BUNDLED_PLUGIN_DIR
@@ -204,6 +208,39 @@ RUN --mount=type=cache,id=openclaw-bookworm-apt-cache,target=/var/cache/apt,shar
     if [ -n "$OPENCLAW_DOCKER_APT_PACKAGES" ]; then \
       apt-get update && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $OPENCLAW_DOCKER_APT_PACKAGES; \
+    fi
+
+# Install Gmail CLI binary (gog) for Gmail plugin support.
+# ARM64 build from https://github.com/steipete/gogcli
+RUN curl -fsSL https://github.com/steipete/gogcli/releases/download/v0.13.0/gogcli_0.13.0_linux_arm64.tar.gz \
+    | tar -xz -C /usr/local/bin gog && chmod +x /usr/local/bin/gog
+
+# Install wacli for WhatsApp history reading (built from source via Go builder stage).
+COPY --from=wacli-builder /usr/local/bin/wacli /usr/local/bin/wacli
+
+# Optionally install coding tools: gh, claude-code, uv, firebase-tools.
+# Build with: docker build --build-arg OPENCLAW_INSTALL_CODING_TOOLS=1 ...
+# Adds ~200MB. Intended for deployments that run a coding agent or ACP sessions.
+ARG OPENCLAW_INSTALL_CODING_TOOLS=""
+RUN --mount=type=cache,id=openclaw-bookworm-apt-cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=openclaw-bookworm-apt-lists,target=/var/lib/apt,sharing=locked \
+    if [ -n "$OPENCLAW_INSTALL_CODING_TOOLS" ]; then \
+      apt-get update && \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnupg && \
+      curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg && \
+      chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg && \
+      echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+        > /etc/apt/sources.list.d/github-cli.list && \
+      apt-get update && \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gh && \
+      npm install -g @anthropic-ai/claude-code firebase-tools && \
+      ARCH="$(dpkg --print-architecture)"; \
+      case "$ARCH" in arm64) UV_ARCH="aarch64" ;; *) UV_ARCH="x86_64" ;; esac; \
+      curl -fsSL "https://github.com/astral-sh/uv/releases/latest/download/uv-${UV_ARCH}-unknown-linux-gnu.tar.gz" \
+        | tar xz -C /tmp && \
+      find /tmp -maxdepth 2 -name 'uv' -type f -exec install -m 755 {} /usr/local/bin/uv \; && \
+      rm -rf "/tmp/uv-${UV_ARCH}-unknown-linux-gnu"; \
     fi
 
 # Optionally install Chromium and Xvfb for browser automation.
